@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Next.js build
+.next/
+out/
+
+# Environment variables
+.env
+.env*.local
+
+# Logs & testing
+npm-debug.log*
+playwright-report/
+test-results/

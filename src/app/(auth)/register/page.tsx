@@ -1,0 +1,1 @@
+// Placeholder: Registration page (Frontend)
