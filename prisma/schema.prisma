@@ -1,1 +1,10 @@
-// Placeholder: Prisma database schema for PostgreSQL (Backend / Database)
+// Prisma schema for PostgreSQL (database: student_assignment_db)
+// Database models/tables will be added in the database design step.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}

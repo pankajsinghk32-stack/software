@@ -1,0 +1,5 @@
+.heroSurface {
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(79, 70, 229, 0.12), transparent 40%),
+    radial-gradient(circle at 85% 15%, rgba(14, 165, 233, 0.1), transparent 35%);
+}
