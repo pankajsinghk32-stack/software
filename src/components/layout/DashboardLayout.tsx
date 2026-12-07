@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Navbar } from "@/components/layout/Navbar";
+import { Navbar, type NavbarUser } from "@/components/layout/Navbar";
 import { Sidebar } from "@/components/layout/Sidebar";
 import type { UserRole } from "@/types";
 
@@ -9,6 +9,7 @@ export interface DashboardLayoutProps {
   role: UserRole;
   title: string;
   subtitle: string;
+  user?: NavbarUser;
   children: ReactNode;
 }
 
@@ -22,6 +23,7 @@ export function DashboardLayout({
   role,
   title,
   subtitle,
+  user,
   children,
 }: DashboardLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -32,6 +34,7 @@ export function DashboardLayout({
         showSidebarToggle
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         portalLabel={portalNames[role]}
+        currentUser={user}
       />
 
       <div className="flex flex-1">
@@ -39,6 +42,8 @@ export function DashboardLayout({
           role={role}
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
+          userName={user?.fullName}
+          userEmail={user?.email}
         />
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">

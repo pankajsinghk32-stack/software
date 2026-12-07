@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { getDashboardRoute } from "@/lib/auth-routes";
 import { Navbar } from "@/components/layout/Navbar";
 import { RegisterForm } from "@/components/forms/RegisterForm";
 import {
@@ -14,7 +17,12 @@ export const metadata: Metadata = {
   description: "Create a Student or Lecturer account on UniTrack.",
 };
 
-export default function RegisterPage() {
+export default async function RegisterPage() {
+  const session = await auth();
+  if (session?.user?.role) {
+    redirect(getDashboardRoute(session.user.role));
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />

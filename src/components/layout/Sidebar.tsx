@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { signOut } from "next-auth/react";
 import {
   BookOpen,
   CalendarClock,
@@ -9,25 +11,27 @@ import {
   FilePlus2,
   FileUp,
   LayoutDashboard,
+  LogOut,
   MessageSquareText,
-  Settings,
-  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import type { UserRole } from "@/types";
 
 export interface SidebarNavItem {
   label: string;
   href: string;
-  icon: "dashboard" | "assignments" | "deadlines" | "upload" | "create" | "submissions" | "feedback" | "users" | "roles" | "settings";
+  icon: "dashboard" | "assignments" | "deadlines" | "upload" | "create" | "submissions" | "feedback" | "users";
 }
 
 export interface SidebarProps {
   role: UserRole;
   isOpen?: boolean;
   onClose?: () => void;
+  userName?: string | null;
+  userEmail?: string | null;
 }
 
 const iconMap = {
@@ -39,8 +43,6 @@ const iconMap = {
   submissions: ClipboardCheck,
   feedback: MessageSquareText,
   users: Users,
-  roles: ShieldCheck,
-  settings: Settings,
 };
 
 const roleNavItems: Record<UserRole, SidebarNavItem[]> = {
@@ -59,8 +61,6 @@ const roleNavItems: Record<UserRole, SidebarNavItem[]> = {
   ADMIN: [
     { label: "Overview", href: "/admin", icon: "dashboard" },
     { label: "User Accounts", href: "/admin#users", icon: "users" },
-    { label: "Role Governance", href: "/admin#roles", icon: "roles" },
-    { label: "System Settings", href: "/admin#settings", icon: "settings" },
   ],
 };
 
@@ -70,9 +70,25 @@ const roleLabels: Record<UserRole, string> = {
   ADMIN: "Administrator Console",
 };
 
-export function Sidebar({ role, isOpen = false, onClose }: SidebarProps) {
+export function Sidebar({
+  role,
+  isOpen = false,
+  onClose,
+  userName,
+  userEmail,
+}: SidebarProps) {
   const pathname = usePathname();
   const items = roleNavItems[role];
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await signOut({ redirectTo: "/login" });
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   const navContent = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -119,11 +135,26 @@ export function Sidebar({ role, isOpen = false, onClose }: SidebarProps) {
         </nav>
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-        <p className="text-xs font-semibold text-slate-700">Foundation Mode</p>
-        <p className="mt-1 text-xs text-slate-500">
-          Authentication and PostgreSQL persistence will be connected in upcoming phases.
-        </p>
+      <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <div>
+          <p className="truncate text-xs font-semibold text-slate-800">
+            {userName || "Authenticated Session"}
+          </p>
+          {userEmail && (
+            <p className="truncate text-xs text-slate-500">{userEmail}</p>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleLogout}
+          isLoading={isLoggingOut}
+          className="w-full"
+        >
+          <LogOut className="h-4 w-4" aria-hidden="true" />
+          Logout
+        </Button>
       </div>
     </div>
   );

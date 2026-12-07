@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { getDashboardRoute } from "@/lib/auth-routes";
 import { Navbar } from "@/components/layout/Navbar";
 import { LoginForm } from "@/components/forms/LoginForm";
 import {
@@ -14,7 +17,22 @@ export const metadata: Metadata = {
   description: "Sign in to the Student Academic Assignment and Deadline Management System.",
 };
 
-export default function LoginPage() {
+interface LoginPageProps {
+  searchParams: Promise<{
+    callbackUrl?: string;
+    error?: string;
+    registered?: string;
+  }>;
+}
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
+  const session = await auth();
+  if (session?.user?.role) {
+    redirect(getDashboardRoute(session.user.role));
+  }
+
+  const params = await searchParams;
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
@@ -27,7 +45,11 @@ export default function LoginPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <LoginForm />
+            <LoginForm
+              callbackUrl={params.callbackUrl}
+              initialError={params.error}
+              registered={params.registered === "1"}
+            />
           </CardContent>
         </Card>
       </main>

@@ -1,24 +1,17 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import type { NextAuthConfig } from "next-auth";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import bcrypt from "bcryptjs";
+import { prisma } from "@/lib/prisma";
+import { authConfig } from "@/lib/auth.config";
+import { loginSchema } from "@/lib/validations/auth.schema";
 
 /**
- * Server-side Auth.js (next-auth v5) preparation.
- *
- * TODO (Authentication implementation step):
- * 1. Define User / Account / Session models in `prisma/schema.prisma`.
- * 2. Connect `@auth/prisma-adapter` with `prisma` from `@/lib/prisma`.
- * 3. Implement real credential verification using `bcryptjs` and `loginSchema`.
- * 4. Expose `/api/auth/[...nextauth]/route.ts` once authentication is enabled.
+ * Full server-side Auth.js (next-auth v5) configuration backed by PostgreSQL + Prisma.
  */
-export const authConfig: NextAuthConfig = {
-  // adapter: PrismaAdapter(prisma), // Enable once Prisma database models exist
-  session: {
-    strategy: "jwt",
-  },
-  pages: {
-    signIn: "/login",
-  },
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
+  adapter: PrismaAdapter(prisma),
   providers: [
     Credentials({
       name: "University Credentials",
@@ -26,13 +19,38 @@ export const authConfig: NextAuthConfig = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize() {
-        // Placeholder: real authentication is intentionally not implemented yet.
-        return null;
+      async authorize(credentials) {
+        const parsed = loginSchema.safeParse(credentials);
+        if (!parsed.success) {
+          return null;
+        }
+
+        const normalizedEmail = parsed.data.email.toLowerCase();
+        const user = await prisma.user.findUnique({
+          where: { email: normalizedEmail },
+        });
+
+        if (!user) {
+          return null;
+        }
+
+        const passwordMatches = await bcrypt.compare(
+          parsed.data.password,
+          user.passwordHash,
+        );
+
+        if (!passwordMatches) {
+          return null;
+        }
+
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.fullName,
+          fullName: user.fullName,
+          role: user.role,
+        };
       },
     }),
   ],
-  secret: process.env.AUTH_SECRET,
-};
-
-export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
+});

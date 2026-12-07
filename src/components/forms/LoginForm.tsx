@@ -2,16 +2,50 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { getSession, signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Info } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { loginSchema, type LoginInput } from "@/lib/validations/auth.schema";
+import { getDashboardRoute, isSafeRoleCallbackUrl } from "@/lib/auth-routes";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 
-export function LoginForm() {
+export interface LoginFormProps {
+  callbackUrl?: string;
+  initialError?: string;
+  registered?: boolean;
+}
+
+function mapAuthError(errorCode?: string | null): string {
+  switch (errorCode) {
+    case "CredentialsSignin":
+      return "Invalid university email or password. Please verify your credentials and try again.";
+    case "AccessDenied":
+      return "Access denied. You do not have permission to view that portal.";
+    case "SessionRequired":
+      return "Please sign in to access your dashboard.";
+    case "Configuration":
+      return "Authentication service is misconfigured. Please contact an administrator.";
+    default:
+      return "Unable to sign in right now. Please check your credentials and try again.";
+  }
+}
+
+export function LoginForm({
+  callbackUrl,
+  initialError,
+  registered = false,
+}: LoginFormProps) {
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    initialError ? mapAuthError(initialError) : null,
+  );
+  const [successMessage, setSuccessMessage] = useState<string | null>(
+    registered ? "Account created successfully. Sign in to open your dashboard." : null,
+  );
 
   const {
     register,
@@ -26,11 +60,38 @@ export function LoginForm() {
   });
 
   const onSubmit = async (data: LoginInput) => {
-    // Real authentication is intentionally deferred until the Auth.js + Prisma step.
-    void data;
-    setStatusMessage(
-      "Form validation passed. Authentication will be connected once Auth.js and PostgreSQL are configured.",
-    );
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const result = await signIn("credentials", {
+        email: data.email.trim(),
+        password: data.password,
+        redirect: false,
+      });
+
+      if (!result || result.error || !result.ok) {
+        setErrorMessage(mapAuthError(result?.error ?? "CredentialsSignin"));
+        return;
+      }
+
+      const session = await getSession();
+      const role = session?.user?.role;
+
+      if (!role) {
+        setErrorMessage("Signed in, but failed to load your account role. Please try again.");
+        return;
+      }
+
+      const targetRoute = isSafeRoleCallbackUrl(callbackUrl, role)
+        ? callbackUrl
+        : getDashboardRoute(role);
+
+      router.replace(targetRoute);
+      router.refresh();
+    } catch {
+      setErrorMessage("An unexpected error occurred while signing in. Please try again.");
+    }
   };
 
   return (
@@ -67,13 +128,23 @@ export function LoginForm() {
         {...register("password")}
       />
 
-      {statusMessage && (
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {successMessage && (
         <div
           role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900"
+          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900"
         >
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
-          <span>{statusMessage}</span>
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+          <span>{successMessage}</span>
         </div>
       )}
 

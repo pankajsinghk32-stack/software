@@ -2,22 +2,42 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Info } from "lucide-react";
+import { AlertCircle, Eye, EyeOff } from "lucide-react";
 import { registerSchema, type RegisterInput } from "@/lib/validations/auth.schema";
+import { getDashboardRoute } from "@/lib/auth-routes";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
+import type { ApiResponse, UserSummary } from "@/types";
+
+const REGISTER_FIELDS = [
+  "fullName",
+  "email",
+  "password",
+  "confirmPassword",
+  "role",
+] as const;
+
+type RegisterField = (typeof REGISTER_FIELDS)[number];
+
+function isRegisterField(value: string): value is RegisterField {
+  return (REGISTER_FIELDS as readonly string[]).includes(value);
+}
 
 export function RegisterForm() {
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -31,11 +51,49 @@ export function RegisterForm() {
   });
 
   const onSubmit = async (data: RegisterInput) => {
-    // Registration persistence is intentionally deferred until Prisma + PostgreSQL are connected.
-    void data;
-    setStatusMessage(
-      "Registration validation passed. Account creation will be connected once the database and Auth.js are enabled.",
-    );
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(data),
+      });
+
+      const payload = (await response.json()) as ApiResponse<UserSummary | null>;
+
+      if (!response.ok || !payload.success) {
+        if (payload.errors) {
+          for (const [field, messages] of Object.entries(payload.errors)) {
+            if (isRegisterField(field) && messages.length > 0) {
+              setError(field, { type: "server", message: messages[0] });
+            }
+          }
+        }
+        setErrorMessage(
+          payload.message || "Registration failed. Please review your details and try again.",
+        );
+        return;
+      }
+
+      const signInResult = await signIn("credentials", {
+        email: data.email.trim(),
+        password: data.password,
+        redirect: false,
+      });
+
+      if (signInResult?.ok && !signInResult.error) {
+        router.replace(getDashboardRoute(data.role));
+        router.refresh();
+        return;
+      }
+
+      router.replace("/login?registered=1");
+    } catch {
+      setErrorMessage("An unexpected error occurred during registration. Please try again.");
+    }
   };
 
   return (
@@ -139,13 +197,13 @@ export function RegisterForm() {
         {...register("confirmPassword")}
       />
 
-      {statusMessage && (
+      {errorMessage && (
         <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-900"
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800"
         >
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
-          <span>{statusMessage}</span>
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+          <span>{errorMessage}</span>
         </div>
       )}
 

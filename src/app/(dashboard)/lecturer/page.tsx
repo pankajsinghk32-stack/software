@@ -5,6 +5,7 @@ import { StatCard } from "@/components/dashboard/StatCard";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { requireRole } from "@/lib/auth-helpers";
 import type { AssignmentSummary } from "@/types";
 
 export const metadata: Metadata = {
@@ -36,12 +37,19 @@ const managedAssignments: AssignmentSummary[] = [
   },
 ];
 
-export default function LecturerDashboardPage() {
+export default async function LecturerDashboardPage() {
+  const session = await requireRole("LECTURER");
+
   return (
     <DashboardLayout
       role="LECTURER"
       title="Lecturer Dashboard"
       subtitle="Create assignments, manage deadlines, review student submissions, and publish feedback."
+      user={{
+        fullName: session.user.fullName,
+        email: session.user.email,
+        role: session.user.role,
+      }}
     >
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
