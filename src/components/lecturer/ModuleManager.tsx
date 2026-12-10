@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import {
   ALLOWED_MODULE_MATERIAL_EXTENSIONS,
-  MAX_MODULE_MATERIAL_BYTES,
+  formatFileBytes,
+  validateClientMaterialFile,
 } from "@/lib/upload-validation";
 import {
   lecturerModuleSchema,
@@ -31,31 +32,11 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
-import type { ApiResponse, LecturerModuleSummary } from "@/types";
-
-function formatBytes(bytes: number | null): string {
-  if (!bytes) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function checkClientModuleFile(file: File): string | null {
-  if (file.size <= 0) {
-    return "The selected file is empty.";
-  }
-  if (file.size > MAX_MODULE_MATERIAL_BYTES) {
-    return "Uploaded file cannot exceed 20 MB.";
-  }
-  const lower = file.name.toLowerCase();
-  const validExt = ALLOWED_MODULE_MATERIAL_EXTENSIONS.some((ext) =>
-    lower.endsWith(ext),
-  );
-  if (!validExt) {
-    return `Unsupported file type. Allowed formats: ${ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(", ")}.`;
-  }
-  return null;
-}
+import type {
+  ApiResponse,
+  EnrolledStudentSummary,
+  LecturerModuleSummary,
+} from "@/types";
 
 export interface ModuleManagerProps {
   initialModules: LecturerModuleSummary[];
@@ -110,7 +91,7 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
     setBanner(null);
 
     if (createFile) {
-      const fileErr = checkClientModuleFile(createFile);
+      const fileErr = validateClientMaterialFile(createFile);
       if (fileErr) {
         setBanner({ type: "error", message: fileErr });
         return;
@@ -205,7 +186,7 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
     }
 
     if (editFile) {
-      const fileErr = checkClientModuleFile(editFile);
+      const fileErr = validateClientMaterialFile(editFile);
       if (fileErr) {
         setBanner({ type: "error", message: fileErr });
         return;
@@ -261,7 +242,7 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
     if (!file) return;
     setBanner(null);
 
-    const fileErr = checkClientModuleFile(file);
+    const fileErr = validateClientMaterialFile(file);
     if (fileErr) {
       setBanner({ type: "error", message: fileErr });
       return;
@@ -298,6 +279,45 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
       setBanner({
         type: "error",
         message: "An unexpected error occurred while uploading the file.",
+      });
+    } finally {
+      setBusyModuleId(null);
+    }
+  };
+
+  const handleRemoveModuleFile = async (mod: LecturerModuleSummary) => {
+    setBanner(null);
+    setBusyModuleId(mod.id);
+    try {
+      const formData = new FormData();
+      formData.append("removeFile", "true");
+
+      const response = await fetch(`/api/lecturer/modules/${mod.id}`, {
+        method: "PATCH",
+        body: formData,
+      });
+
+      const payload = (await response.json()) as ApiResponse<LecturerModuleSummary | null>;
+      if (!response.ok || !payload.success || !payload.data) {
+        setBanner({
+          type: "error",
+          message: payload.message || "Unable to remove module file.",
+        });
+        return;
+      }
+
+      setModules((prev) =>
+        prev.map((m) => (m.id === mod.id ? payload.data! : m)),
+      );
+      setBanner({
+        type: "success",
+        message: `Removed attached file from ${mod.code}.`,
+      });
+      router.refresh();
+    } catch {
+      setBanner({
+        type: "error",
+        message: "An unexpected error occurred while removing the file.",
       });
     } finally {
       setBusyModuleId(null);
@@ -354,12 +374,9 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: studentEmailInput.trim() }),
       });
-      const payload = (await response.json()) as ApiResponse<{
-        studentName: string;
-        studentEmail: string;
-      } | null>;
+      const payload = (await response.json()) as ApiResponse<EnrolledStudentSummary | null>;
 
-      if (!response.ok || !payload.success) {
+      if (!response.ok || !payload.success || !payload.data) {
         setBanner({
           type: "error",
           message: payload.message || "Unable to enroll student.",
@@ -367,13 +384,24 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
         return;
       }
 
+      const enrolledStudent = payload.data;
       setModules((prev) =>
-        prev.map((m) =>
-          m.id === moduleId ? { ...m, enrolledCount: m.enrolledCount + 1 } : m,
-        ),
+        prev.map((m) => {
+          if (m.id !== moduleId) return m;
+          const alreadyListed = m.enrolledStudents.some(
+            (s) => s.id === enrolledStudent.id,
+          );
+          const nextStudents = alreadyListed
+            ? m.enrolledStudents
+            : [...m.enrolledStudents, enrolledStudent];
+          return {
+            ...m,
+            enrolledStudents: nextStudents,
+            enrolledCount: nextStudents.length,
+          };
+        }),
       );
       setStudentEmailInput("");
-      setEnrollingModuleId(null);
       setBanner({
         type: "success",
         message: payload.message,
@@ -383,6 +411,55 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
       setBanner({
         type: "error",
         message: "An unexpected error occurred while enrolling the student.",
+      });
+    } finally {
+      setEnrollBusy(false);
+    }
+  };
+
+  const handleUnenrollStudent = async (
+    moduleId: string,
+    student: EnrolledStudentSummary,
+  ) => {
+    setBanner(null);
+    setEnrollBusy(true);
+    try {
+      const response = await fetch(
+        `/api/lecturer/modules/${moduleId}/enroll?studentId=${encodeURIComponent(student.id)}`,
+        { method: "DELETE" },
+      );
+      const payload = (await response.json()) as ApiResponse<null>;
+
+      if (!response.ok || !payload.success) {
+        setBanner({
+          type: "error",
+          message: payload.message || "Unable to remove student from module.",
+        });
+        return;
+      }
+
+      setModules((prev) =>
+        prev.map((m) => {
+          if (m.id !== moduleId) return m;
+          const nextStudents = m.enrolledStudents.filter(
+            (s) => s.id !== student.id,
+          );
+          return {
+            ...m,
+            enrolledStudents: nextStudents,
+            enrolledCount: nextStudents.length,
+          };
+        }),
+      );
+      setBanner({
+        type: "success",
+        message: payload.message || `Removed ${student.fullName} from module.`,
+      });
+      router.refresh();
+    } catch {
+      setBanner({
+        type: "error",
+        message: "An unexpected error occurred while removing the student.",
       });
     } finally {
       setEnrollBusy(false);
@@ -560,7 +637,7 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
                         <span className="max-w-[180px] truncate">{mod.materialFileName}</span>
                         {mod.materialFileSize ? (
                           <span className="text-slate-400">
-                            ({formatBytes(mod.materialFileSize)})
+                            ({formatFileBytes(mod.materialFileSize)})
                           </span>
                         ) : null}
                       </a>
@@ -568,26 +645,39 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
                       <span className="text-xs text-slate-500">No module file attached</span>
                     )}
 
-                    <label
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100",
-                        isBusy && "pointer-events-none opacity-50",
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100",
+                          isBusy && "pointer-events-none opacity-50",
+                        )}
+                      >
+                        <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{mod.materialFileName ? "Replace File" : "Upload File"}</span>
+                        <input
+                          type="file"
+                          className="sr-only"
+                          accept={ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(",")}
+                          disabled={isBusy}
+                          onChange={(e) => {
+                            const picked = e.target.files?.[0] ?? null;
+                            e.target.value = "";
+                            void handleQuickFileUpload(mod.id, picked);
+                          }}
+                        />
+                      </label>
+                      {mod.materialFileName && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleRemoveModuleFile(mod)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                          Remove
+                        </button>
                       )}
-                    >
-                      <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{mod.materialFileName ? "Replace File" : "Upload File"}</span>
-                      <input
-                        type="file"
-                        className="sr-only"
-                        accept={ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(",")}
-                        disabled={isBusy}
-                        onChange={(e) => {
-                          const picked = e.target.files?.[0] ?? null;
-                          e.target.value = "";
-                          void handleQuickFileUpload(mod.id, picked);
-                        }}
-                      />
-                    </label>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -741,7 +831,7 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
                   )}
 
                   {isEnrolling && (
-                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <div className="space-y-3 border-t border-slate-100 pt-3">
                       <label
                         htmlFor={`enroll-${mod.id}`}
                         className="flex items-center gap-1.5 text-xs font-medium text-slate-700"
@@ -766,6 +856,43 @@ export function ModuleManager({ initialModules }: ModuleManagerProps) {
                         >
                           Add
                         </Button>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1">
+                        <p className="text-xs font-medium text-slate-600">
+                          Enrolled Students ({mod.enrolledStudents.length})
+                        </p>
+                        {mod.enrolledStudents.length === 0 ? (
+                          <p className="text-xs text-slate-400">
+                            No students enrolled in this module yet.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
+                            {mod.enrolledStudents.map((student) => (
+                              <li
+                                key={student.id}
+                                className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-medium text-slate-800">
+                                    {student.fullName}
+                                  </span>{" "}
+                                  <span className="text-slate-500">
+                                    ({student.email})
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={enrollBusy}
+                                  onClick={() => void handleUnenrollStudent(mod.id, student)}
+                                  className="shrink-0 rounded border border-rose-200 bg-white px-2 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                  Remove
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     </div>
                   )}

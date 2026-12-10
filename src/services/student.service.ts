@@ -14,6 +14,7 @@ import type {
 
 const SUBMISSION_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "submissions");
 const MODULE_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "modules");
+const ASSIGNMENT_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "assignments");
 
 function mapSubmissionDetail(
   sub: {
@@ -213,6 +214,8 @@ export async function listStudentPublishedAssignments(
       dueDate: row.dueDate.toISOString(),
       maxScore: row.maxScore,
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+      materialFileName: row.materialFileName,
+      materialFileSize: row.materialFileSize,
       moduleId: row.module.id,
       moduleCode: row.module.code,
       moduleTitle: row.module.title,
@@ -279,6 +282,8 @@ export async function getStudentAssignmentDetail(
     dueDate: row.dueDate.toISOString(),
     maxScore: row.maxScore,
     publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+    materialFileName: row.materialFileName,
+    materialFileSize: row.materialFileSize,
     moduleId: row.module.id,
     moduleCode: row.module.code,
     moduleTitle: row.module.title,
@@ -302,6 +307,7 @@ export async function getStudentAssignmentDetail(
 export async function getStudentAssignmentMaterial(
   studentId: string,
   assignmentId: string,
+  mode: "auto" | "attachment" | "brief" = "auto",
 ): Promise<
   | { ok: true; fileName: string; mimeType: string; buffer: Buffer }
   | { ok: false; status: number; message: string }
@@ -328,6 +334,38 @@ export async function getStudentAssignmentMaterial(
       status: 404,
       message: "Published assignment not found or you are not enrolled in this module.",
     };
+  }
+
+  if (mode === "attachment" || (mode === "auto" && assignment.materialFilePath)) {
+    if (!assignment.materialFilePath || !assignment.materialFileName) {
+      return {
+        ok: false,
+        status: 404,
+        message: "No attachment file has been uploaded for this assignment.",
+      };
+    }
+
+    const resolvedPath = path.resolve(ASSIGNMENT_STORAGE_ROOT, assignment.materialFilePath);
+    const rel = path.relative(ASSIGNMENT_STORAGE_ROOT, resolvedPath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      return { ok: false, status: 403, message: "Invalid file path." };
+    }
+
+    try {
+      const buffer = await fs.readFile(resolvedPath);
+      return {
+        ok: true,
+        fileName: path.basename(assignment.materialFileName),
+        mimeType: assignment.materialMimeType || "application/octet-stream",
+        buffer,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 404,
+        message: "Assignment attachment file is not available on storage.",
+      };
+    }
   }
 
   const safeSlug = assignment.title

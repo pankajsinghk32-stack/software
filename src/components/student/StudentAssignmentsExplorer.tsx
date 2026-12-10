@@ -123,13 +123,24 @@ export function StudentAssignmentsExplorer({
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <a
-                    href={`/api/student/assignments/${assignment.id}/material`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download Brief
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {assignment.materialFileName && (
+                      <a
+                        href={`/api/student/assignments/${assignment.id}/material?type=attachment`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Download Assignment Material
+                      </a>
+                    )}
+                    <a
+                      href={`/api/student/assignments/${assignment.id}/material?type=brief`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      Download Brief (.txt)
+                    </a>
+                  </div>
 
                   <Link
                     href={`/student/assignments/${assignment.id}`}

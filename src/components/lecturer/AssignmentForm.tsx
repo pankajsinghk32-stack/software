@@ -5,8 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, X } from "lucide-react";
 import { z } from "zod";
+import {
+  ALLOWED_MODULE_MATERIAL_EXTENSIONS,
+  formatFileBytes,
+  validateClientMaterialFile,
+} from "@/lib/upload-validation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
@@ -67,6 +72,15 @@ export function AssignmentForm({
   initialAssignment,
 }: AssignmentFormProps) {
   const router = useRouter();
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [existingFileName, setExistingFileName] = useState<string | null>(
+    initialAssignment?.materialFileName ?? null,
+  );
+  const [existingFileSize, setExistingFileSize] = useState<number | null>(
+    initialAssignment?.materialFileSize ?? null,
+  );
+  const [removeExistingFile, setRemoveExistingFile] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     message: string;
@@ -95,6 +109,14 @@ export function AssignmentForm({
   const onSubmit = async (values: AssignmentFormValues) => {
     setFeedback(null);
 
+    if (selectedFile) {
+      const fileError = validateClientMaterialFile(selectedFile);
+      if (fileError) {
+        setFeedback({ type: "error", message: fileError });
+        return;
+      }
+    }
+
     try {
       const dueDateIso = new Date(values.dueDate).toISOString();
       const endpoint =
@@ -102,29 +124,29 @@ export function AssignmentForm({
           ? "/api/lecturer/assignments"
           : `/api/lecturer/assignments/${initialAssignment?.id}`;
 
-      const bodyPayload =
-        mode === "create"
-          ? {
-              moduleId: values.moduleId,
-              title: values.title,
-              description: values.description,
-              dueDate: dueDateIso,
-              maxScore: values.maxScore,
-              publishNow: values.publishNow,
-            }
-          : {
-              moduleId: values.moduleId,
-              title: values.title,
-              description: values.description,
-              dueDate: dueDateIso,
-              maxScore: values.maxScore,
-              status: values.publishNow ? "PUBLISHED" : "DRAFT",
-            };
+      const formData = new FormData();
+      formData.append("moduleId", values.moduleId);
+      formData.append("title", values.title);
+      formData.append("description", values.description);
+      formData.append("dueDate", dueDateIso);
+      formData.append("maxScore", String(values.maxScore));
+
+      if (mode === "create") {
+        formData.append("publishNow", String(values.publishNow));
+      } else {
+        formData.append("status", values.publishNow ? "PUBLISHED" : "DRAFT");
+        if (removeExistingFile && !selectedFile) {
+          formData.append("removeFile", "true");
+        }
+      }
+
+      if (selectedFile) {
+        formData.append("file", selectedFile);
+      }
 
       const response = await fetch(endpoint, {
         method: mode === "create" ? "POST" : "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyPayload),
+        body: formData,
       });
 
       const payload = (await response.json()) as ApiResponse<LecturerAssignmentDetail | null>;
@@ -153,6 +175,11 @@ export function AssignmentForm({
         return;
       }
 
+      setExistingFileName(payload.data.materialFileName);
+      setExistingFileSize(payload.data.materialFileSize);
+      setSelectedFile(null);
+      setRemoveExistingFile(false);
+      setFileInputKey((k) => k + 1);
       setFeedback({
         type: "success",
         message: payload.message || "Assignment updated successfully.",
@@ -284,6 +311,86 @@ export function AssignmentForm({
               : "Published to students"}
           </span>
         </label>
+      </div>
+
+      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+        <label
+          htmlFor="assignment-material-file"
+          className="block text-sm font-medium text-slate-700"
+        >
+          Assignment Attachment (Optional — PPT, Word, PDF, Image, etc.)
+        </label>
+
+        {mode === "edit" && existingFileName && !removeExistingFile && !selectedFile && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs">
+            <a
+              href={`/api/lecturer/assignments/${initialAssignment?.id}/material`}
+              className="inline-flex items-center gap-1.5 font-medium text-indigo-700 hover:underline"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{existingFileName}</span>
+              {existingFileSize ? (
+                <span className="text-slate-400">
+                  ({formatFileBytes(existingFileSize)})
+                </span>
+              ) : null}
+            </a>
+            <button
+              type="button"
+              onClick={() => setRemoveExistingFile(true)}
+              className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+              Remove File
+            </button>
+          </div>
+        )}
+
+        {mode === "edit" && removeExistingFile && !selectedFile && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <span>Current attachment will be removed when you save changes.</span>
+            <button
+              type="button"
+              onClick={() => setRemoveExistingFile(false)}
+              className="font-semibold text-indigo-700 hover:underline"
+            >
+              Keep File
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            key={fileInputKey}
+            id="assignment-material-file"
+            type="file"
+            accept={ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(",")}
+            onChange={(e) => {
+              const picked = e.target.files?.[0] ?? null;
+              setSelectedFile(picked);
+              if (picked) {
+                setRemoveExistingFile(false);
+              }
+            }}
+            className="block w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 file:mr-4 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
+          />
+          {selectedFile && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedFile(null);
+                setFileInputKey((k) => k + 1);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear ({selectedFile.name})
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-slate-500">
+          Supported: PPT/PPTX, Word, PDF, Excel, Images, ZIP, TXT · Max 20 MB. Leave empty if only the written brief is needed.
+        </p>
       </div>
 
       {feedback && (

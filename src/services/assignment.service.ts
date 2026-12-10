@@ -1,8 +1,11 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import {
   computeAssignmentStatus,
   computeStudentTrackingStatus,
 } from "@/lib/assignment-status";
 import { prisma } from "@/lib/prisma";
+import { validateModuleMaterialMetadata } from "@/lib/upload-validation";
 import type {
   CreateAssignmentInput,
   LecturerCreateAssignmentInput,
@@ -21,9 +24,45 @@ import type {
 
 export { computeAssignmentStatus, computeStudentTrackingStatus };
 
-/**
- * Server-side business logic for academic assignments.
- */
+const ASSIGNMENT_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "assignments");
+
+async function saveAssignmentMaterialFile(
+  assignmentId: string,
+  file: File,
+  safeName: string,
+): Promise<{
+  materialFileName: string;
+  materialFilePath: string;
+  materialMimeType: string;
+  materialFileSize: number;
+}> {
+  const relPath = `${assignmentId}/${Date.now()}_${safeName}`;
+  const targetPath = path.resolve(ASSIGNMENT_STORAGE_ROOT, relPath);
+  const relCheck = path.relative(ASSIGNMENT_STORAGE_ROOT, targetPath);
+  if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+    throw new Error("Invalid assignment material file path.");
+  }
+
+  const bytes = Buffer.from(await file.arrayBuffer());
+  await fs.mkdir(path.dirname(targetPath), { recursive: true });
+  await fs.writeFile(targetPath, bytes);
+
+  return {
+    materialFileName: safeName,
+    materialFilePath: relPath,
+    materialMimeType: file.type || "application/octet-stream",
+    materialFileSize: bytes.byteLength,
+  };
+}
+
+async function removeStoredAssignmentFile(materialFilePath: string | null) {
+  if (!materialFilePath) return;
+  const target = path.resolve(ASSIGNMENT_STORAGE_ROOT, materialFilePath);
+  const rel = path.relative(ASSIGNMENT_STORAGE_ROOT, target);
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+    await fs.rm(target, { force: true }).catch(() => {});
+  }
+}
 
 export interface ServicePlaceholderResult<T> {
   implemented: boolean;
@@ -50,8 +89,6 @@ export async function createAssignment(
   };
 }
 
-// Status helpers are imported from @/lib/assignment-status and re-exported above.
-
 function mapAssignmentDetail(
   assignment: {
     id: string;
@@ -61,6 +98,8 @@ function mapAssignmentDetail(
     maxScore: number;
     status: AssignmentPublishStatus;
     publishedAt: Date | null;
+    materialFileName: string | null;
+    materialFileSize: number | null;
     moduleId: string;
     createdAt: Date;
     updatedAt: Date;
@@ -111,6 +150,8 @@ function mapAssignmentDetail(
     publishStatus: assignment.status,
     computedStatus,
     publishedAt: assignment.publishedAt ? assignment.publishedAt.toISOString() : null,
+    materialFileName: assignment.materialFileName,
+    materialFileSize: assignment.materialFileSize,
     moduleId: assignment.moduleId,
     moduleCode: assignment.module.code,
     moduleTitle: assignment.module.title,
@@ -126,6 +167,24 @@ function mapAssignmentDetail(
   };
 }
 
+const LECTURER_ASSIGNMENT_INCLUDE = {
+  module: {
+    select: {
+      code: true,
+      title: true,
+      enrollments: { select: { studentId: true } },
+    },
+  },
+  submissions: {
+    select: {
+      studentId: true,
+      status: true,
+      submittedAt: true,
+      feedback: { select: { id: true } },
+    },
+  },
+} as const;
+
 export async function listLecturerAssignments(
   lecturerId: string,
   filters?: { moduleId?: string; status?: string },
@@ -136,25 +195,7 @@ export async function listLecturerAssignments(
       lecturerId,
       ...(filters?.moduleId ? { moduleId: filters.moduleId } : {}),
     },
-    include: {
-      module: {
-        select: {
-          code: true,
-          title: true,
-          enrollments: {
-            select: { studentId: true },
-          },
-        },
-      },
-      submissions: {
-        select: {
-          studentId: true,
-          status: true,
-          submittedAt: true,
-          feedback: { select: { id: true } },
-        },
-      },
-    },
+    include: LECTURER_ASSIGNMENT_INCLUDE,
     orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
   });
 
@@ -238,7 +279,6 @@ export async function getLecturerAssignmentDetail(
     });
   }
 
-  // Include any student who submitted even if later unenrolled
   for (const sub of row.submissions) {
     if (!trackingRows.some((t) => t.studentId === sub.studentId)) {
       trackingRows.push({
@@ -269,6 +309,7 @@ export async function getLecturerAssignmentDetail(
 export async function createLecturerAssignment(
   lecturerId: string,
   input: LecturerCreateAssignmentInput,
+  materialFile?: File | null,
 ): Promise<ServiceResult<LecturerAssignmentDetail | null>> {
   const ownedModule = await prisma.module.findFirst({
     where: { id: input.moduleId, lecturerId },
@@ -285,6 +326,24 @@ export async function createLecturerAssignment(
       },
       data: null,
     };
+  }
+
+  let validatedSafeName: string | null = null;
+  if (materialFile) {
+    const fileCheck = validateModuleMaterialMetadata({
+      name: materialFile.name,
+      size: materialFile.size,
+    });
+    if (!fileCheck.ok) {
+      return {
+        success: false,
+        status: 400,
+        message: fileCheck.message,
+        errors: { file: [fileCheck.message] },
+        data: null,
+      };
+    }
+    validatedSafeName = fileCheck.safeName;
   }
 
   const parsedDueDate = new Date(input.dueDate);
@@ -311,24 +370,40 @@ export async function createLecturerAssignment(
       moduleId: ownedModule.id,
       lecturerId,
     },
-    include: {
-      module: {
-        select: {
-          code: true,
-          title: true,
-          enrollments: { select: { studentId: true } },
-        },
-      },
-      submissions: {
-        select: {
-          studentId: true,
-          status: true,
-          submittedAt: true,
-          feedback: { select: { id: true } },
-        },
-      },
-    },
+    include: LECTURER_ASSIGNMENT_INCLUDE,
   });
+
+  if (materialFile && validatedSafeName) {
+    try {
+      const savedFile = await saveAssignmentMaterialFile(
+        created.id,
+        materialFile,
+        validatedSafeName,
+      );
+      const updated = await prisma.assignment.update({
+        where: { id: created.id },
+        data: savedFile,
+        include: LECTURER_ASSIGNMENT_INCLUDE,
+      });
+      return {
+        success: true,
+        status: 201,
+        message: input.publishNow
+          ? "Assignment created and published."
+          : "Assignment saved as draft.",
+        data: mapAssignmentDetail(updated),
+      };
+    } catch (error) {
+      await prisma.assignment.delete({ where: { id: created.id } }).catch(() => {});
+      await fs
+        .rm(path.join(ASSIGNMENT_STORAGE_ROOT, created.id), {
+          recursive: true,
+          force: true,
+        })
+        .catch(() => {});
+      throw error;
+    }
+  }
 
   return {
     success: true,
@@ -344,10 +419,11 @@ export async function updateLecturerAssignment(
   lecturerId: string,
   assignmentId: string,
   input: LecturerUpdateAssignmentInput,
+  options?: { materialFile?: File | null; removeFile?: boolean },
 ): Promise<ServiceResult<LecturerAssignmentDetail | null>> {
   const existing = await prisma.assignment.findFirst({
     where: { id: assignmentId, lecturerId },
-    select: { id: true, status: true, publishedAt: true },
+    select: { id: true, status: true, publishedAt: true, materialFilePath: true },
   });
 
   if (!existing) {
@@ -376,6 +452,41 @@ export async function updateLecturerAssignment(
     };
   }
 
+  let savedFileData: {
+    materialFileName: string | null;
+    materialFilePath: string | null;
+    materialMimeType: string | null;
+    materialFileSize: number | null;
+  } | null = null;
+
+  if (options?.materialFile) {
+    const fileCheck = validateModuleMaterialMetadata({
+      name: options.materialFile.name,
+      size: options.materialFile.size,
+    });
+    if (!fileCheck.ok) {
+      return {
+        success: false,
+        status: 400,
+        message: fileCheck.message,
+        errors: { file: [fileCheck.message] },
+        data: null,
+      };
+    }
+    savedFileData = await saveAssignmentMaterialFile(
+      existing.id,
+      options.materialFile,
+      fileCheck.safeName,
+    );
+  } else if (options?.removeFile) {
+    savedFileData = {
+      materialFileName: null,
+      materialFilePath: null,
+      materialMimeType: null,
+      materialFileSize: null,
+    };
+  }
+
   const parsedDueDate = new Date(input.dueDate);
   const nextStatus = input.status ?? existing.status;
   const nextPublishedAt =
@@ -391,25 +502,14 @@ export async function updateLecturerAssignment(
       moduleId: ownedModule.id,
       status: nextStatus,
       publishedAt: nextPublishedAt,
+      ...(savedFileData ?? {}),
     },
-    include: {
-      module: {
-        select: {
-          code: true,
-          title: true,
-          enrollments: { select: { studentId: true } },
-        },
-      },
-      submissions: {
-        select: {
-          studentId: true,
-          status: true,
-          submittedAt: true,
-          feedback: { select: { id: true } },
-        },
-      },
-    },
+    include: LECTURER_ASSIGNMENT_INCLUDE,
   });
+
+  if (savedFileData && existing.materialFilePath) {
+    await removeStoredAssignmentFile(existing.materialFilePath);
+  }
 
   return {
     success: true,
@@ -417,6 +517,53 @@ export async function updateLecturerAssignment(
     message: "Assignment updated successfully.",
     data: mapAssignmentDetail(updated),
   };
+}
+
+export async function getLecturerAssignmentMaterialFile(
+  lecturerId: string,
+  assignmentId: string,
+): Promise<
+  | { ok: true; fileName: string; mimeType: string; buffer: Buffer }
+  | { ok: false; status: number; message: string }
+> {
+  const assignment = await prisma.assignment.findFirst({
+    where: { id: assignmentId, lecturerId },
+    select: {
+      materialFileName: true,
+      materialFilePath: true,
+      materialMimeType: true,
+    },
+  });
+
+  if (!assignment || !assignment.materialFilePath || !assignment.materialFileName) {
+    return {
+      ok: false,
+      status: 404,
+      message: "Assignment attachment file not found.",
+    };
+  }
+
+  const resolvedPath = path.resolve(ASSIGNMENT_STORAGE_ROOT, assignment.materialFilePath);
+  const rel = path.relative(ASSIGNMENT_STORAGE_ROOT, resolvedPath);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    return { ok: false, status: 403, message: "Invalid file path." };
+  }
+
+  try {
+    const buffer = await fs.readFile(resolvedPath);
+    return {
+      ok: true,
+      fileName: path.basename(assignment.materialFileName),
+      mimeType: assignment.materialMimeType || "application/octet-stream",
+      buffer,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 404,
+      message: "Assignment attachment file is not available on storage.",
+    };
+  }
 }
 
 export async function setLecturerAssignmentPublishState(
@@ -444,23 +591,7 @@ export async function setLecturerAssignmentPublishState(
       status: publish ? "PUBLISHED" : "DRAFT",
       publishedAt: publish ? new Date() : null,
     },
-    include: {
-      module: {
-        select: {
-          code: true,
-          title: true,
-          enrollments: { select: { studentId: true } },
-        },
-      },
-      submissions: {
-        select: {
-          studentId: true,
-          status: true,
-          submittedAt: true,
-          feedback: { select: { id: true } },
-        },
-      },
-    },
+    include: LECTURER_ASSIGNMENT_INCLUDE,
   });
 
   return {
@@ -492,6 +623,13 @@ export async function deleteLecturerAssignment(
   await prisma.assignment.delete({
     where: { id: assignmentId },
   });
+
+  await fs
+    .rm(path.join(ASSIGNMENT_STORAGE_ROOT, existing.id), {
+      recursive: true,
+      force: true,
+    })
+    .catch(() => {});
 
   return {
     success: true,

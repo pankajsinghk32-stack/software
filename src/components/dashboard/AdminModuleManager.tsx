@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import {
   ALLOWED_MODULE_MATERIAL_EXTENSIONS,
-  MAX_MODULE_MATERIAL_BYTES,
+  formatFileBytes,
+  validateClientMaterialFile,
 } from "@/lib/upload-validation";
 import {
   adminCreateModuleSchema,
@@ -27,30 +28,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
 import type { AdminModuleSummary, ApiResponse, UserSummary } from "@/types";
-
-function formatBytes(bytes: number | null): string {
-  if (!bytes) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function checkClientFile(file: File): string | null {
-  if (file.size <= 0) {
-    return "The selected file is empty.";
-  }
-  if (file.size > MAX_MODULE_MATERIAL_BYTES) {
-    return "Uploaded file cannot exceed 20 MB.";
-  }
-  const lower = file.name.toLowerCase();
-  const validExt = ALLOWED_MODULE_MATERIAL_EXTENSIONS.some((ext) =>
-    lower.endsWith(ext),
-  );
-  if (!validExt) {
-    return `Unsupported file type. Allowed formats: ${ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(", ")}.`;
-  }
-  return null;
-}
 
 export interface AdminModuleManagerProps {
   initialModules: AdminModuleSummary[];
@@ -94,7 +71,7 @@ export function AdminModuleManager({
     setBanner(null);
 
     if (selectedFile) {
-      const fileErr = checkClientFile(selectedFile);
+      const fileErr = validateClientMaterialFile(selectedFile);
       if (fileErr) {
         setBanner({ type: "error", message: fileErr });
         return;
@@ -205,7 +182,7 @@ export function AdminModuleManager({
     if (!file) return;
     setBanner(null);
 
-    const fileErr = checkClientFile(file);
+    const fileErr = validateClientMaterialFile(file);
     if (fileErr) {
       setBanner({ type: "error", message: fileErr });
       return;
@@ -242,6 +219,45 @@ export function AdminModuleManager({
       setBanner({
         type: "error",
         message: "An unexpected error occurred while uploading the file.",
+      });
+    } finally {
+      setBusyModuleId(null);
+    }
+  };
+
+  const handleRemoveRowFile = async (moduleId: string, moduleCode: string) => {
+    setBanner(null);
+    setBusyModuleId(moduleId);
+    try {
+      const formData = new FormData();
+      formData.append("removeFile", "true");
+
+      const response = await fetch(`/api/admin/modules/${moduleId}`, {
+        method: "PATCH",
+        body: formData,
+      });
+
+      const payload = (await response.json()) as ApiResponse<AdminModuleSummary | null>;
+      if (!response.ok || !payload.success || !payload.data) {
+        setBanner({
+          type: "error",
+          message: payload.message || "Unable to remove module file.",
+        });
+        return;
+      }
+
+      setModules((prev) =>
+        prev.map((m) => (m.id === moduleId ? payload.data! : m)),
+      );
+      setBanner({
+        type: "success",
+        message: `Removed attached file from ${moduleCode}.`,
+      });
+      router.refresh();
+    } catch {
+      setBanner({
+        type: "error",
+        message: "An unexpected error occurred while removing the file.",
       });
     } finally {
       setBusyModuleId(null);
@@ -493,7 +509,7 @@ export function AdminModuleManager({
                             <span className="max-w-[140px] truncate">{mod.materialFileName}</span>
                             {mod.materialFileSize ? (
                               <span className="text-slate-400">
-                                ({formatBytes(mod.materialFileSize)})
+                                ({formatFileBytes(mod.materialFileSize)})
                               </span>
                             ) : null}
                           </a>
@@ -518,6 +534,17 @@ export function AdminModuleManager({
                             }}
                           />
                         </label>
+                        {mod.materialFileName && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleRemoveRowFile(mod.id, mod.code)}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                            Remove
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td className="py-3 pr-4 text-slate-600">{mod.assignmentCount}</td>

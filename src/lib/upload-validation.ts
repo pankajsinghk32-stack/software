@@ -91,3 +91,36 @@ export function validateModuleMaterialMetadata(file: {
     "20 MB",
   );
 }
+
+/**
+ * Browser-safe client validation for module/assignment attachment files.
+ */
+export function validateClientMaterialFile(file: {
+  name: string;
+  size: number;
+}): string | null {
+  if (file.size <= 0) {
+    return "The selected file is empty.";
+  }
+  if (file.size > MAX_MODULE_MATERIAL_BYTES) {
+    return "Uploaded file cannot exceed 20 MB.";
+  }
+  const lower = file.name.toLowerCase();
+  const validExt = ALLOWED_MODULE_MATERIAL_EXTENSIONS.some((ext) =>
+    lower.endsWith(ext),
+  );
+  if (!validExt) {
+    return `Unsupported file type. Allowed formats: ${ALLOWED_MODULE_MATERIAL_EXTENSIONS.join(", ")}.`;
+  }
+  return null;
+}
+
+/**
+ * Formats a byte count into a compact human-readable label.
+ */
+export function formatFileBytes(bytes: number | null): string {
+  if (!bytes) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
