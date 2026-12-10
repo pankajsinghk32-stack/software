@@ -9,6 +9,9 @@ out/
 .env
 .env*.local
 
+# Uploaded submission storage
+storage/
+
 # Logs & testing
 npm-debug.log*
 playwright-report/

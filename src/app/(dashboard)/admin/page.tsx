@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import { ShieldCheck, Users } from "lucide-react";
 import { requireRole } from "@/lib/auth-helpers";
+import { listAllModulesForAdmin } from "@/services/module.service";
 import { listUsers } from "@/services/user.service";
+import { AdminModuleManager } from "@/components/dashboard/AdminModuleManager";
 import { StatCard } from "@/components/dashboard/StatCard";
+import { UserDirectoryTable } from "@/components/dashboard/UserDirectoryTable";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -11,22 +14,22 @@ export const metadata: Metadata = {
   title: "Admin Dashboard | UniTrack",
 };
 
-const roleBadgeLabels = {
-  STUDENT: "Student",
-  LECTURER: "Lecturer",
-  ADMIN: "Admin",
-} as const;
-
 export default async function AdminDashboardPage() {
   const session = await requireRole("ADMIN");
-  const usersResult = await listUsers();
+  const [usersResult, modules] = await Promise.all([
+    listUsers(),
+    listAllModulesForAdmin(),
+  ]);
   const users = usersResult.data ?? [];
+  const activeLecturers = users.filter(
+    (u) => u.role === "LECTURER" && u.isActive,
+  );
 
   return (
     <DashboardLayout
       role="ADMIN"
       title="Administrator Dashboard"
-      subtitle="Manage university user accounts, role permissions, and system configuration."
+      subtitle="Manage university user accounts and assign academic modules to lecturers."
       user={{
         fullName: session.user.fullName,
         email: session.user.email,
@@ -37,7 +40,7 @@ export default async function AdminDashboardPage() {
         <StatCard
           title="Total Accounts"
           value={users.length}
-          subtitle="Registered in PostgreSQL"
+          subtitle="Active university accounts"
           icon={<Users className="h-5 w-5" aria-hidden="true" />}
         />
         <StatCard
@@ -55,44 +58,37 @@ export default async function AdminDashboardPage() {
             <div>
               <CardTitle>User Account Directory</CardTitle>
               <CardDescription>
-                Live accounts stored in PostgreSQL and served via `/api/users`.
+                Overview of registered Student, Lecturer, and Administrator accounts.
               </CardDescription>
             </div>
-            <Badge variant="success">Live Database</Badge>
+            <Badge variant="info">
+              {users.length} {users.length === 1 ? "Account" : "Accounts"}
+            </Badge>
           </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="py-3 pr-4">Full Name</th>
-                  <th className="py-3 pr-4">Email</th>
-                  <th className="py-3 pr-4">Role</th>
-                  <th className="py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="py-6 text-center text-slate-500">
-                      No user accounts found.
-                    </td>
-                  </tr>
-                ) : (
-                  users.map((user) => (
-                    <tr key={user.id}>
-                      <td className="py-3 pr-4 font-medium text-slate-900">{user.fullName}</td>
-                      <td className="py-3 pr-4 text-slate-600">{user.email}</td>
-                      <td className="py-3 pr-4">
-                        <Badge>{roleBadgeLabels[user.role]}</Badge>
-                      </td>
-                      <td className="py-3">
-                        <Badge variant="success">Active</Badge>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+          <CardContent>
+            <UserDirectoryTable initialUsers={users} />
+          </CardContent>
+        </Card>
+      </section>
+
+      <section id="modules">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle>Module Assignment Management</CardTitle>
+              <CardDescription>
+                Create academic modules and assign them to lecturers.
+              </CardDescription>
+            </div>
+            <Badge variant="info">
+              {modules.length} {modules.length === 1 ? "Module" : "Modules"}
+            </Badge>
+          </CardHeader>
+          <CardContent>
+            <AdminModuleManager
+              initialModules={modules}
+              lecturers={activeLecturers}
+            />
           </CardContent>
         </Card>
       </section>

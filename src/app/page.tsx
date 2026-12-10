@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { getDashboardRoute } from "@/lib/auth-routes";
+import { prisma } from "@/lib/prisma";
 import {
   ArrowRight,
   BookOpenCheck,
@@ -69,7 +73,18 @@ const roles = [
   },
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const session = await auth();
+  if (session?.user?.id) {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { isActive: true, role: true },
+    });
+    if (dbUser?.isActive) {
+      redirect(getDashboardRoute(dbUser.role));
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
@@ -79,7 +94,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
           <div className="mx-auto max-w-3xl text-center">
             <Badge variant="info" className="mb-4">
-              University Software Engineering Project
+              Academic Coursework Portal
             </Badge>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-5xl">
               Student Academic Assignment and Deadline Management System
@@ -119,18 +134,18 @@ export default function HomePage() {
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
                 Instead of scattering coursework briefs and due dates across emails and
-                chat threads, UniTrack provides one unified Next.js full-stack application
-                backed by PostgreSQL and Prisma for reliable academic record management.
+                chat threads, UniTrack brings assignment distribution, submissions, and
+                grading together in one unified academic portal.
               </p>
             </div>
             <ul className="grid gap-3 text-sm text-slate-700 sm:grid-cols-2">
               <li className="flex items-center gap-2.5 rounded-lg bg-slate-50 p-3">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                <span>Single full-stack Next.js architecture</span>
+                <span>Centralized deadline management</span>
               </li>
               <li className="flex items-center gap-2.5 rounded-lg bg-slate-50 p-3">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                <span>Server-side Zod &amp; Prisma validation</span>
+                <span>Verified academic submissions</span>
               </li>
               <li className="flex items-center gap-2.5 rounded-lg bg-slate-50 p-3">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
@@ -152,7 +167,7 @@ export default function HomePage() {
             Core Platform Features
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Foundational capabilities designed around university coursework workflows.
+            Essential capabilities designed around university coursework workflows.
           </p>
         </div>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -185,7 +200,7 @@ export default function HomePage() {
               Three Dedicated User Roles
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Explore the placeholder dashboard foundations for each academic role.
+              Dedicated portals tailored to each academic role across your institution.
             </p>
           </div>
           <div className="grid gap-6 md:grid-cols-3">
