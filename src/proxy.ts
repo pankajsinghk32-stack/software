@@ -22,8 +22,15 @@ export const proxy = auth((req) => {
   const user = req.auth?.user;
   const hasValidRole = Boolean(user?.role && ROLE_DASHBOARD_MAP[user.role]);
 
-  if (AUTH_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+  if (pathname === "/") {
     if (user && hasValidRole) {
+      return NextResponse.redirect(new URL(getDashboardRoute(user.role), req.url));
+    }
+    return NextResponse.next();
+  }
+
+  if (AUTH_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+    if (user && hasValidRole && !req.nextUrl.searchParams.has("error")) {
       return NextResponse.redirect(new URL(getDashboardRoute(user.role), req.url));
     }
     return NextResponse.next();
@@ -49,5 +56,5 @@ export const proxy = auth((req) => {
 });
 
 export const config = {
-  matcher: ["/student/:path*", "/lecturer/:path*", "/admin/:path*", "/login", "/register"],
+  matcher: ["/", "/student/:path*", "/lecturer/:path*", "/admin/:path*", "/login", "/register"],
 };
