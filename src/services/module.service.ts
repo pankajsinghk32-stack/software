@@ -7,7 +7,11 @@ import type {
   LecturerModuleInput,
 } from "@/lib/validations/assignment.schema";
 import type { ServiceResult } from "@/services/user.service";
-import type { AdminModuleSummary, LecturerModuleSummary } from "@/types";
+import type {
+  AdminModuleSummary,
+  EnrolledStudentSummary,
+  LecturerModuleSummary,
+} from "@/types";
 
 const MODULE_STORAGE_ROOT = path.resolve(process.cwd(), "storage", "modules");
 
@@ -49,6 +53,27 @@ async function removeStoredModuleFile(materialFilePath: string | null) {
   }
 }
 
+const LECTURER_MODULE_INCLUDE = {
+  _count: {
+    select: {
+      enrollments: true,
+      assignments: true,
+    },
+  },
+  enrollments: {
+    include: {
+      student: {
+        select: { id: true, fullName: true, email: true },
+      },
+    },
+    orderBy: { student: { fullName: "asc" as const } },
+  },
+  assignments: {
+    where: { status: "PUBLISHED" as const },
+    select: { id: true },
+  },
+};
+
 function mapLecturerModule(mod: {
   id: string;
   code: string;
@@ -59,6 +84,7 @@ function mapLecturerModule(mod: {
   materialFileSize: number | null;
   createdAt: Date;
   _count: { enrollments: number; assignments: number };
+  enrollments: Array<{ student: EnrolledStudentSummary }>;
   assignments: Array<{ id: string }>;
 }): LecturerModuleSummary {
   return {
@@ -70,6 +96,7 @@ function mapLecturerModule(mod: {
     materialFileName: mod.materialFileName,
     materialFileSize: mod.materialFileSize,
     enrolledCount: mod._count.enrollments,
+    enrolledStudents: mod.enrollments.map((e) => e.student),
     assignmentCount: mod._count.assignments,
     publishedCount: mod.assignments.length,
     createdAt: mod.createdAt.toISOString(),
@@ -81,18 +108,7 @@ export async function listLecturerModules(
 ): Promise<LecturerModuleSummary[]> {
   const modules = await prisma.module.findMany({
     where: { lecturerId },
-    include: {
-      _count: {
-        select: {
-          enrollments: true,
-          assignments: true,
-        },
-      },
-      assignments: {
-        where: { status: "PUBLISHED" },
-        select: { id: true },
-      },
-    },
+    include: LECTURER_MODULE_INCLUDE,
     orderBy: { code: "asc" },
   });
 
@@ -154,6 +170,7 @@ export async function createLecturerModule(
       semester: input.semester.trim(),
       lecturerId,
     },
+    include: LECTURER_MODULE_INCLUDE,
   });
 
   if (materialFile && validatedSafeName) {
@@ -166,25 +183,14 @@ export async function createLecturerModule(
       const updatedWithFile = await prisma.module.update({
         where: { id: created.id },
         data: savedFile,
+        include: LECTURER_MODULE_INCLUDE,
       });
 
       return {
         success: true,
         status: 201,
         message: "Module created and file uploaded to your workspace.",
-        data: {
-          id: updatedWithFile.id,
-          code: updatedWithFile.code,
-          title: updatedWithFile.title,
-          description: updatedWithFile.description,
-          semester: updatedWithFile.semester,
-          materialFileName: updatedWithFile.materialFileName,
-          materialFileSize: updatedWithFile.materialFileSize,
-          enrolledCount: 0,
-          assignmentCount: 0,
-          publishedCount: 0,
-          createdAt: updatedWithFile.createdAt.toISOString(),
-        },
+        data: mapLecturerModule(updatedWithFile),
       };
     } catch (error) {
       await prisma.module.delete({ where: { id: created.id } }).catch(() => {});
@@ -202,19 +208,7 @@ export async function createLecturerModule(
     success: true,
     status: 201,
     message: "Module created and assigned to your workspace.",
-    data: {
-      id: created.id,
-      code: created.code,
-      title: created.title,
-      description: created.description,
-      semester: created.semester,
-      materialFileName: created.materialFileName,
-      materialFileSize: created.materialFileSize,
-      enrolledCount: 0,
-      assignmentCount: 0,
-      publishedCount: 0,
-      createdAt: created.createdAt.toISOString(),
-    },
+    data: mapLecturerModule(created),
   };
 }
 
@@ -227,6 +221,7 @@ export async function updateLecturerModule(
     description?: string;
     semester?: string;
     materialFile?: File | null;
+    removeFile?: boolean;
   },
 ): Promise<ServiceResult<LecturerModuleSummary | null>> {
   const existing = await prisma.module.findFirst({
@@ -273,10 +268,10 @@ export async function updateLecturerModule(
   }
 
   let savedFileData: {
-    materialFileName: string;
-    materialFilePath: string;
-    materialMimeType: string;
-    materialFileSize: number;
+    materialFileName: string | null;
+    materialFilePath: string | null;
+    materialMimeType: string | null;
+    materialFileSize: number | null;
   } | null = null;
 
   if (options.materialFile) {
@@ -298,6 +293,13 @@ export async function updateLecturerModule(
       options.materialFile,
       fileCheck.safeName,
     );
+  } else if (options.removeFile) {
+    savedFileData = {
+      materialFileName: null,
+      materialFilePath: null,
+      materialMimeType: null,
+      materialFileSize: null,
+    };
   }
 
   const updated = await prisma.module.update({
@@ -311,18 +313,7 @@ export async function updateLecturerModule(
       ...(options.semester !== undefined ? { semester: options.semester.trim() } : {}),
       ...(savedFileData ?? {}),
     },
-    include: {
-      _count: {
-        select: {
-          enrollments: true,
-          assignments: true,
-        },
-      },
-      assignments: {
-        where: { status: "PUBLISHED" },
-        select: { id: true },
-      },
-    },
+    include: LECTURER_MODULE_INCLUDE,
   });
 
   if (savedFileData && existing.materialFilePath) {
@@ -332,9 +323,11 @@ export async function updateLecturerModule(
   return {
     success: true,
     status: 200,
-    message: savedFileData
-      ? `File "${savedFileData.materialFileName}" uploaded to ${updated.code}.`
-      : `Module ${updated.code} updated successfully.`,
+    message: options.removeFile
+      ? `Attached file removed from ${updated.code}.`
+      : savedFileData?.materialFileName
+        ? `File "${savedFileData.materialFileName}" uploaded to ${updated.code}.`
+        : `Module ${updated.code} updated successfully.`,
     data: mapLecturerModule(updated),
   };
 }
@@ -380,7 +373,7 @@ export async function enrollStudentInLecturerModule(
   lecturerId: string,
   moduleId: string,
   studentEmail: string,
-): Promise<ServiceResult<{ studentName: string; studentEmail: string } | null>> {
+): Promise<ServiceResult<{ id: string; fullName: string; email: string } | null>> {
   const targetModule = await prisma.module.findFirst({
     where: { id: moduleId, lecturerId },
     select: { id: true, code: true },
@@ -444,9 +437,53 @@ export async function enrollStudentInLecturerModule(
     status: 201,
     message: `${student.fullName} enrolled in ${targetModule.code}.`,
     data: {
-      studentName: student.fullName,
-      studentEmail: student.email,
+      id: student.id,
+      fullName: student.fullName,
+      email: student.email,
     },
+  };
+}
+
+export async function unenrollStudentFromLecturerModule(
+  lecturerId: string,
+  moduleId: string,
+  studentId: string,
+): Promise<ServiceResult<null>> {
+  const targetModule = await prisma.module.findFirst({
+    where: { id: moduleId, lecturerId },
+    select: { id: true, code: true },
+  });
+
+  if (!targetModule) {
+    return {
+      success: false,
+      status: 404,
+      message: "Module not found or you do not have access to it.",
+      data: null,
+    };
+  }
+
+  const deleted = await prisma.moduleEnrollment.deleteMany({
+    where: {
+      moduleId: targetModule.id,
+      studentId,
+    },
+  });
+
+  if (deleted.count === 0) {
+    return {
+      success: false,
+      status: 404,
+      message: "Student enrollment not found in this module.",
+      data: null,
+    };
+  }
+
+  return {
+    success: true,
+    status: 200,
+    message: `Student removed from ${targetModule.code}.`,
+    data: null,
   };
 }
 
@@ -609,7 +646,11 @@ export async function createModuleAsAdmin(
 
 export async function updateModuleAsAdmin(
   moduleId: string,
-  options: { lecturerId?: string; materialFile?: File | null },
+  options: {
+    lecturerId?: string;
+    materialFile?: File | null;
+    removeFile?: boolean;
+  },
 ): Promise<ServiceResult<AdminModuleSummary | null>> {
   const existingModule = await prisma.module.findUnique({
     where: { id: moduleId },
@@ -674,10 +715,10 @@ export async function updateModuleAsAdmin(
   }
 
   let savedFileData: {
-    materialFileName: string;
-    materialFilePath: string;
-    materialMimeType: string;
-    materialFileSize: number;
+    materialFileName: string | null;
+    materialFilePath: string | null;
+    materialMimeType: string | null;
+    materialFileSize: number | null;
   } | null = null;
 
   if (options.materialFile) {
@@ -699,6 +740,13 @@ export async function updateModuleAsAdmin(
       options.materialFile,
       fileCheck.safeName,
     );
+  } else if (options.removeFile) {
+    savedFileData = {
+      materialFileName: null,
+      materialFilePath: null,
+      materialMimeType: null,
+      materialFileSize: null,
+    };
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -729,9 +777,11 @@ export async function updateModuleAsAdmin(
   return {
     success: true,
     status: 200,
-    message: savedFileData
-      ? `File "${savedFileData.materialFileName}" uploaded to ${updated.code}.`
-      : `Module ${updated.code} assigned to ${assignedLecturerName ?? updated.lecturer.fullName}.`,
+    message: options.removeFile
+      ? `Attached file removed from ${updated.code}.`
+      : savedFileData?.materialFileName
+        ? `File "${savedFileData.materialFileName}" uploaded to ${updated.code}.`
+        : `Module ${updated.code} assigned to ${assignedLecturerName ?? updated.lecturer.fullName}.`,
     data: mapAdminModule(updated),
   };
 }
@@ -798,7 +848,7 @@ export async function deleteModuleAsAdmin(
 ): Promise<ServiceResult<null>> {
   const existing = await prisma.module.findUnique({
     where: { id: moduleId },
-    select: { id: true, materialFilePath: true },
+    select: { id: true },
   });
 
   if (!existing) {

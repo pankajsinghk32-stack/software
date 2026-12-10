@@ -56,6 +56,12 @@ export interface FeedbackSummary {
   createdAt: string;
 }
 
+export interface EnrolledStudentSummary {
+  id: string;
+  fullName: string;
+  email: string;
+}
+
 export interface LecturerModuleSummary {
   id: string;
   code: string;
@@ -65,6 +71,7 @@ export interface LecturerModuleSummary {
   materialFileName: string | null;
   materialFileSize: number | null;
   enrolledCount: number;
+  enrolledStudents: EnrolledStudentSummary[];
   assignmentCount: number;
   publishedCount: number;
   createdAt: string;
@@ -95,6 +102,8 @@ export interface LecturerAssignmentDetail {
   publishStatus: AssignmentPublishStatus;
   computedStatus: ComputedAssignmentStatus;
   publishedAt: string | null;
+  materialFileName: string | null;
+  materialFileSize: number | null;
   moduleId: string;
   moduleCode: string;
   moduleTitle: string;
@@ -209,6 +218,8 @@ export interface StudentAssignmentDetail {
   dueDate: string;
   maxScore: number;
   publishedAt: string | null;
+  materialFileName: string | null;
+  materialFileSize: number | null;
   moduleId: string;
   moduleCode: string;
   moduleTitle: string;

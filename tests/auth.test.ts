@@ -4,6 +4,7 @@ import {
   adminCreateUserSchema,
   loginSchema,
   registerSchema,
+  updateUserStatusSchema,
 } from "../src/lib/validations/auth.schema";
 
 describe("Authentication validation schemas", () => {
@@ -65,6 +66,12 @@ describe("Authentication validation schemas", () => {
       role: "ADMIN",
     });
     expect(parsed.success).toBe(true);
+  });
+
+  it("validates boolean isActive in updateUserStatusSchema", () => {
+    expect(updateUserStatusSchema.safeParse({ isActive: false }).success).toBe(true);
+    expect(updateUserStatusSchema.safeParse({ isActive: true }).success).toBe(true);
+    expect(updateUserStatusSchema.safeParse({ isActive: "false" }).success).toBe(false);
   });
 });
 
