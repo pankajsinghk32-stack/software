@@ -6,6 +6,7 @@ import type { UserRole } from "@/types";
  * Full credential verification and PrismaAdapter are attached in `src/lib/auth.ts`.
  */
 export const authConfig: NextAuthConfig = {
+  secret: process.env.AUTH_SECRET,
   trustHost: true,
   session: {
     strategy: "jwt",

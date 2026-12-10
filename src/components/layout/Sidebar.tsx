@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
+  BookMarked,
   BookOpen,
   CalendarClock,
   ClipboardCheck,
@@ -13,6 +14,7 @@ import {
   LayoutDashboard,
   LogOut,
   MessageSquareText,
+  UserCircle,
   Users,
   X,
 } from "lucide-react";
@@ -23,7 +25,17 @@ import type { UserRole } from "@/types";
 export interface SidebarNavItem {
   label: string;
   href: string;
-  icon: "dashboard" | "assignments" | "deadlines" | "upload" | "create" | "submissions" | "feedback" | "users";
+  icon:
+    | "dashboard"
+    | "assignments"
+    | "deadlines"
+    | "upload"
+    | "create"
+    | "modules"
+    | "submissions"
+    | "feedback"
+    | "profile"
+    | "users";
 }
 
 export interface SidebarProps {
@@ -40,27 +52,37 @@ const iconMap = {
   deadlines: CalendarClock,
   upload: FileUp,
   create: FilePlus2,
+  modules: BookMarked,
   submissions: ClipboardCheck,
   feedback: MessageSquareText,
+  profile: UserCircle,
   users: Users,
 };
 
 const roleNavItems: Record<UserRole, SidebarNavItem[]> = {
   STUDENT: [
-    { label: "Overview", href: "/student", icon: "dashboard" },
-    { label: "Assignments", href: "/student#assignments", icon: "assignments" },
-    { label: "Deadlines", href: "/student#deadlines", icon: "deadlines" },
-    { label: "Submissions", href: "/student#submissions", icon: "upload" },
+    { label: "Dashboard", href: "/student", icon: "dashboard" },
+    { label: "My Modules", href: "/student/modules", icon: "modules" },
+    { label: "All Assignments", href: "/student/assignments", icon: "assignments" },
+    { label: "My Submissions", href: "/student/submissions", icon: "upload" },
+    { label: "Upcoming Deadlines", href: "/student/deadlines", icon: "deadlines" },
+    { label: "Feedback", href: "/student/feedback", icon: "feedback" },
+    { label: "My Profile", href: "/student/profile", icon: "profile" },
   ],
   LECTURER: [
-    { label: "Overview", href: "/lecturer", icon: "dashboard" },
-    { label: "Manage Assignments", href: "/lecturer#manage", icon: "create" },
-    { label: "Student Submissions", href: "/lecturer#submissions", icon: "submissions" },
-    { label: "Grading & Feedback", href: "/lecturer#feedback", icon: "feedback" },
+    { label: "Dashboard", href: "/lecturer", icon: "dashboard" },
+    { label: "My Assignments", href: "/lecturer/assignments", icon: "assignments" },
+    { label: "Create Assignment", href: "/lecturer/assignments/new", icon: "create" },
+    { label: "My Modules", href: "/lecturer/modules", icon: "modules" },
+    { label: "Submissions", href: "/lecturer/submissions", icon: "submissions" },
+    { label: "Feedback", href: "/lecturer/feedback", icon: "feedback" },
+    { label: "Deadlines", href: "/lecturer/deadlines", icon: "deadlines" },
+    { label: "Profile", href: "/lecturer/profile", icon: "profile" },
   ],
   ADMIN: [
     { label: "Overview", href: "/admin", icon: "dashboard" },
     { label: "User Accounts", href: "/admin#users", icon: "users" },
+    { label: "Assign Modules", href: "/admin#modules", icon: "modules" },
   ],
 };
 
@@ -113,7 +135,17 @@ export function Sidebar({
           {items.map((item) => {
             const Icon = iconMap[item.icon];
             const baseHref = item.href.split("#")[0];
-            const isActive = pathname === baseHref && !item.href.includes("#");
+            const isExactHome =
+              baseHref === "/student" || baseHref === "/lecturer" || baseHref === "/admin";
+            const isActive = item.href.includes("#")
+              ? false
+              : isExactHome
+                ? pathname === baseHref
+                : baseHref === "/lecturer/assignments"
+                  ? pathname === baseHref ||
+                    (pathname.startsWith(`${baseHref}/`) &&
+                      pathname !== "/lecturer/assignments/new")
+                  : pathname === baseHref || pathname.startsWith(`${baseHref}/`);
 
             return (
               <Link

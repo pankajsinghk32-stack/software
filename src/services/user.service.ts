@@ -16,11 +16,21 @@ export interface ServiceResult<T> {
   errors?: Record<string, string[]>;
 }
 
+const USER_SUMMARY_SELECT = {
+  id: true,
+  fullName: true,
+  email: true,
+  role: true,
+  isActive: true,
+  createdAt: true,
+} as const;
+
 function toUserSummary(user: {
   id: string;
   fullName: string;
   email: string;
   role: UserRole;
+  isActive: boolean;
   createdAt: Date;
 }): UserSummary {
   return {
@@ -28,6 +38,7 @@ function toUserSummary(user: {
     fullName: user.fullName,
     email: user.email,
     role: user.role,
+    isActive: user.isActive,
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -70,13 +81,7 @@ async function persistUserAccount(input: {
       passwordHash,
       role: input.role,
     },
-    select: {
-      id: true,
-      fullName: true,
-      email: true,
-      role: true,
-      createdAt: true,
-    },
+    select: USER_SUMMARY_SELECT,
   });
 
   return {
@@ -88,17 +93,54 @@ async function persistUserAccount(input: {
 }
 
 /**
+ * Shared guard ensuring only Student and Lecturer accounts can be deactivated or deleted.
+ */
+async function findManageableNonAdminUser(
+  targetUserId: string,
+  actorUserId: string,
+  actionVerb: "deactivated" | "deleted",
+): Promise<
+  | { ok: true; user: { id: string; role: UserRole; isActive: boolean } }
+  | { ok: false; result: ServiceResult<null> }
+> {
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true, role: true, isActive: true },
+  });
+
+  if (!target) {
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 404,
+        message: "User account not found.",
+        data: null,
+      },
+    };
+  }
+
+  if (target.id === actorUserId || target.role === "ADMIN") {
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 403,
+        message: `Administrator accounts cannot be ${actionVerb}.`,
+        data: null,
+      },
+    };
+  }
+
+  return { ok: true, user: target };
+}
+
+/**
  * Lists all user accounts (excluding password hashes) for administrator governance.
  */
 export async function listUsers(): Promise<ServiceResult<UserSummary[]>> {
   const users = await prisma.user.findMany({
-    select: {
-      id: true,
-      fullName: true,
-      email: true,
-      role: true,
-      createdAt: true,
-    },
+    select: USER_SUMMARY_SELECT,
     orderBy: { createdAt: "desc" },
   });
 
@@ -140,4 +182,65 @@ export async function createUser(
   input: AdminCreateUserInput,
 ): Promise<ServiceResult<UserSummary>> {
   return persistUserAccount(input);
+}
+
+/**
+ * Activates or deactivates a Student or Lecturer account.
+ */
+export async function setUserActiveStatus(
+  targetUserId: string,
+  isActive: boolean,
+  actorUserId: string,
+): Promise<ServiceResult<UserSummary | null>> {
+  const check = await findManageableNonAdminUser(
+    targetUserId,
+    actorUserId,
+    "deactivated",
+  );
+  if (!check.ok) {
+    return check.result;
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: targetUserId },
+    data: { isActive },
+    select: USER_SUMMARY_SELECT,
+  });
+
+  return {
+    success: true,
+    status: 200,
+    message: isActive
+      ? "Account activated successfully."
+      : "Account deactivated successfully.",
+    data: toUserSummary(updated),
+  };
+}
+
+/**
+ * Permanently deletes a Student or Lecturer account.
+ */
+export async function deleteUser(
+  targetUserId: string,
+  actorUserId: string,
+): Promise<ServiceResult<null>> {
+  const check = await findManageableNonAdminUser(
+    targetUserId,
+    actorUserId,
+    "deleted",
+  );
+  if (!check.ok) {
+    return check.result;
+  }
+
+  await prisma.user.delete({
+    where: { id: targetUserId },
+  });
+
+  return {
+    success: true,
+    status: 200,
+    message: "User account deleted successfully.",
+    data: null,
+  };
 }

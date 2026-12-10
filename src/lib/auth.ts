@@ -1,10 +1,14 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/lib/auth.config";
 import { loginSchema } from "@/lib/validations/auth.schema";
+
+class AccountDeactivatedError extends CredentialsSignin {
+  code = "account_deactivated";
+}
 
 /**
  * Full server-side Auth.js (next-auth v5) configuration backed by PostgreSQL + Prisma.
@@ -41,6 +45,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         if (!passwordMatches) {
           return null;
+        }
+
+        if (!user.isActive) {
+          throw new AccountDeactivatedError();
         }
 
         return {

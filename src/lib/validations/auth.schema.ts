@@ -69,6 +69,13 @@ export const adminCreateUserSchema = z.object({
   }),
 });
 
+export const updateUserStatusSchema = z.object({
+  isActive: z.boolean({
+    message: "Account active status must be a boolean.",
+  }),
+});
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>;
+export type UpdateUserStatusInput = z.infer<typeof updateUserStatusSchema>;

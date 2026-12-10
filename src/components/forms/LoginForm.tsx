@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getSession, signIn } from "next-auth/react";
+import { getSession, signIn, signOut } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, CheckCircle2, Eye, EyeOff } from "lucide-react";
@@ -18,7 +18,11 @@ export interface LoginFormProps {
   registered?: boolean;
 }
 
-function mapAuthError(errorCode?: string | null): string {
+function mapAuthError(errorCode?: string | null, code?: string | null): string {
+  if (code === "account_deactivated" || errorCode === "AccountDeactivated") {
+    return "Your account has been deactivated. Please contact an administrator.";
+  }
+
   switch (errorCode) {
     case "CredentialsSignin":
       return "Invalid university email or password. Please verify your credentials and try again.";
@@ -47,6 +51,12 @@ export function LoginForm({
     registered ? "Account created successfully. Sign in to open your dashboard." : null,
   );
 
+  useEffect(() => {
+    if (initialError === "AccountDeactivated" || initialError === "SessionRequired") {
+      void signOut({ redirect: false });
+    }
+  }, [initialError]);
+
   const {
     register,
     handleSubmit,
@@ -71,7 +81,7 @@ export function LoginForm({
       });
 
       if (!result || result.error || !result.ok) {
-        setErrorMessage(mapAuthError(result?.error ?? "CredentialsSignin"));
+        setErrorMessage(mapAuthError(result?.error ?? "CredentialsSignin", result?.code));
         return;
       }
 

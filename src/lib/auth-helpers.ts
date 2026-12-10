@@ -2,17 +2,35 @@ import { redirect } from "next/navigation";
 import type { Session } from "next-auth";
 import { auth } from "@/lib/auth";
 import { getDashboardRoute } from "@/lib/auth-routes";
+import { prisma } from "@/lib/prisma";
 import type { UserRole } from "@/types";
 
 /**
- * Server-side guard ensuring the request has an authenticated session.
- * Redirects unauthenticated users to `/login`.
+ * Server-side guard ensuring the request has an active, authenticated session.
+ * Redirects unauthenticated, deleted, or deactivated users to `/login`.
  */
 export async function requireAuth(): Promise<Session> {
   const session = await auth();
   if (!session?.user) {
     redirect("/login");
   }
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { isActive: true, role: true, fullName: true, email: true },
+  });
+
+  if (!dbUser) {
+    redirect("/login?error=SessionRequired");
+  }
+
+  if (!dbUser.isActive) {
+    redirect("/login?error=AccountDeactivated");
+  }
+
+  session.user.role = dbUser.role;
+  session.user.fullName = dbUser.fullName;
+  session.user.email = dbUser.email;
   return session;
 }
 
